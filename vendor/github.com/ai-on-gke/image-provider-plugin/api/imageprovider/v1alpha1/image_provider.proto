@@ -16,6 +16,8 @@ syntax = "proto3";
 
 package imageprovider.v1alpha1;
 
+import "google/protobuf/any.proto";
+
 option go_package = "github.com/ai-on-gke/image-provider-plugin/api/imageprovider/v1alpha1;imageprovider";
 
 // ImageProviderPlugin is a node-local gRPC service that an image provider
@@ -25,6 +27,13 @@ option go_package = "github.com/ai-on-gke/image-provider-plugin/api/imageprovide
 // Given an OCI image reference and resolved registry credentials, the plugin
 // prepares the image's layers on the host in the requested LayerForm and
 // returns them in order for container rootfs composition.
+//
+// The extensions fields exist only for customized forks of Substrate and
+// their plugins, which define their own message types. Upstream Substrate,
+// its client and its plugin library never set, read, store or forward them,
+// and promise nothing about them beyond wire compatibility. An upstream
+// receiver ignores them, so a fork must check that a response carries the
+// extensions it asked for.
 service ImageProviderPlugin {
   // CanProvide reports whether the plugin and its provider are healthy and
   // able to serve the given OCI image in the requested form.
@@ -64,6 +73,10 @@ enum LayerForm {
   // uncompressed with a 4 KiB block size and stays unchanged while the image
   // is leased.
   LAYER_FORM_EROFS = 2;
+
+  // LAYER_FORM_ROOTFS returns one merged read-only root filesystem directory
+  // on the host.
+  LAYER_FORM_ROOTFS = 3;
 }
 
 // RegistryAuth carries resolved registry credentials, for example from a
@@ -122,6 +135,15 @@ message PrepareImageRequest {
   // returns exactly these images or codes.FailedPrecondition. Only valid with
   // LAYER_FORM_EROFS.
   repeated string required_erofs_digests = 4;
+
+  // extensions is for customized forks only. See the service comment.
+  repeated google.protobuf.Any extensions = 5;
+}
+
+// LayerDirs is the complete ordered list of read-only host layer directories,
+// bottom-most base layer first, matching OCI manifest order.
+message LayerDirs {
+  repeated string dirs = 1;
 }
 
 // ErofsLayer is one read-only EROFS image file on the host.
@@ -133,6 +155,19 @@ message ErofsLayer {
   string digest = 2;
 }
 
+// ErofsLayers is the complete ordered list of EROFS image files, bottom-most
+// first. The plugin may return one file per OCI layer or fewer merged files.
+message ErofsLayers {
+  repeated ErofsLayer layers = 1;
+}
+
+// Rootfs is the image's merged read-only root filesystem on the host. It stays
+// mounted while the image is leased.
+message Rootfs {
+  // dir is the host path of the root filesystem directory.
+  string dir = 1;
+}
+
 message PrepareImageResponse {
   // image_digest is the resolved OCI manifest digest ("sha256:<hex>").
   string image_digest = 1;
@@ -141,23 +176,32 @@ message PrepareImageResponse {
   // working_dir) for the resolved image.
   bytes config_json = 2;
 
-  // layer_dirs contains the complete ordered list of read-only host layer
-  // directories (bottom-most base layer first, matching OCI manifest order).
-  // Set for LAYER_FORM_DIRS.
-  repeated string layer_dirs = 3;
-
   // provider_name identifies the image provider, for example "riptide" or
   // "nydus".
-  string provider_name = 4;
+  string provider_name = 3;
 
-  // erofs_layers contains the complete ordered list of EROFS image files,
-  // bottom-most first. The plugin may return one file per OCI layer or
-  // fewer merged files. Set for LAYER_FORM_EROFS.
-  repeated ErofsLayer erofs_layers = 5;
+  // layers holds the image in the requested form. A caller rejects a response
+  // whose layers do not match the form it asked for.
+  oneof layers {
+    // layer_dirs is set for LAYER_FORM_DIRS.
+    LayerDirs layer_dirs = 4;
+
+    // erofs_layers is set for LAYER_FORM_EROFS.
+    ErofsLayers erofs_layers = 5;
+
+    // rootfs is set for LAYER_FORM_ROOTFS.
+    Rootfs rootfs = 6;
+  }
+
+  // extensions is for customized forks only. See the service comment.
+  repeated google.protobuf.Any extensions = 7;
 }
 
 message ReleaseImageRequest {
   string image_ref = 1;
+
+  // extensions is for customized forks only. See the service comment.
+  repeated google.protobuf.Any extensions = 2;
 }
 
 message ReleaseImageResponse {}
@@ -170,6 +214,9 @@ message ActiveImageLayers {
 
   // ref_count is the number of workloads that use the image.
   int32 ref_count = 4;
+
+  // extensions is for customized forks only. See the service comment.
+  repeated google.protobuf.Any extensions = 5;
 }
 
 message ReconcileImagesRequest {

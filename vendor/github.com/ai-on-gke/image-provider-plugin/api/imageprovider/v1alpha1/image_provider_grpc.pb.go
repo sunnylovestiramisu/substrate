@@ -50,6 +50,13 @@ const (
 // Given an OCI image reference and resolved registry credentials, the plugin
 // prepares the image's layers on the host in the requested LayerForm and
 // returns them in order for container rootfs composition.
+//
+// The extensions fields exist only for customized forks of Substrate and
+// their plugins, which define their own message types. Upstream Substrate,
+// its client and its plugin library never set, read, store or forward them,
+// and promise nothing about them beyond wire compatibility. An upstream
+// receiver ignores them, so a fork must check that a response carries the
+// extensions it asked for.
 type ImageProviderPluginClient interface {
 	// CanProvide reports whether the plugin and its provider are healthy and
 	// able to serve the given OCI image in the requested form.
@@ -131,6 +138,13 @@ func (c *imageProviderPluginClient) ReconcileImages(ctx context.Context, in *Rec
 // Given an OCI image reference and resolved registry credentials, the plugin
 // prepares the image's layers on the host in the requested LayerForm and
 // returns them in order for container rootfs composition.
+//
+// The extensions fields exist only for customized forks of Substrate and
+// their plugins, which define their own message types. Upstream Substrate,
+// its client and its plugin library never set, read, store or forward them,
+// and promise nothing about them beyond wire compatibility. An upstream
+// receiver ignores them, so a fork must check that a response carries the
+// extensions it asked for.
 type ImageProviderPluginServer interface {
 	// CanProvide reports whether the plugin and its provider are healthy and
 	// able to serve the given OCI image in the requested form.

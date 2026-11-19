@@ -23,6 +23,7 @@ package imageprovider
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	anypb "google.golang.org/protobuf/types/known/anypb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -49,6 +50,9 @@ const (
 	// uncompressed with a 4 KiB block size and stays unchanged while the image
 	// is leased.
 	LayerForm_LAYER_FORM_EROFS LayerForm = 2
+	// LAYER_FORM_ROOTFS returns one merged read-only root filesystem directory
+	// on the host.
+	LayerForm_LAYER_FORM_ROOTFS LayerForm = 3
 )
 
 // Enum value maps for LayerForm.
@@ -57,11 +61,13 @@ var (
 		0: "LAYER_FORM_UNSPECIFIED",
 		1: "LAYER_FORM_DIRS",
 		2: "LAYER_FORM_EROFS",
+		3: "LAYER_FORM_ROOTFS",
 	}
 	LayerForm_value = map[string]int32{
 		"LAYER_FORM_UNSPECIFIED": 0,
 		"LAYER_FORM_DIRS":        1,
 		"LAYER_FORM_EROFS":       2,
+		"LAYER_FORM_ROOTFS":      3,
 	}
 )
 
@@ -369,8 +375,10 @@ type PrepareImageRequest struct {
 	// returns exactly these images or codes.FailedPrecondition. Only valid with
 	// LAYER_FORM_EROFS.
 	RequiredErofsDigests []string `protobuf:"bytes,4,rep,name=required_erofs_digests,json=requiredErofsDigests,proto3" json:"required_erofs_digests,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// extensions is for customized forks only. See the service comment.
+	Extensions    []*anypb.Any `protobuf:"bytes,5,rep,name=extensions,proto3" json:"extensions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PrepareImageRequest) Reset() {
@@ -431,6 +439,59 @@ func (x *PrepareImageRequest) GetRequiredErofsDigests() []string {
 	return nil
 }
 
+func (x *PrepareImageRequest) GetExtensions() []*anypb.Any {
+	if x != nil {
+		return x.Extensions
+	}
+	return nil
+}
+
+// LayerDirs is the complete ordered list of read-only host layer directories,
+// bottom-most base layer first, matching OCI manifest order.
+type LayerDirs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dirs          []string               `protobuf:"bytes,1,rep,name=dirs,proto3" json:"dirs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LayerDirs) Reset() {
+	*x = LayerDirs{}
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LayerDirs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LayerDirs) ProtoMessage() {}
+
+func (x *LayerDirs) ProtoReflect() protoreflect.Message {
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LayerDirs.ProtoReflect.Descriptor instead.
+func (*LayerDirs) Descriptor() ([]byte, []int) {
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *LayerDirs) GetDirs() []string {
+	if x != nil {
+		return x.Dirs
+	}
+	return nil
+}
+
 // ErofsLayer is one read-only EROFS image file on the host.
 type ErofsLayer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -444,7 +505,7 @@ type ErofsLayer struct {
 
 func (x *ErofsLayer) Reset() {
 	*x = ErofsLayer{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[4]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -456,7 +517,7 @@ func (x *ErofsLayer) String() string {
 func (*ErofsLayer) ProtoMessage() {}
 
 func (x *ErofsLayer) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[4]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -469,7 +530,7 @@ func (x *ErofsLayer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErofsLayer.ProtoReflect.Descriptor instead.
 func (*ErofsLayer) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{4}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ErofsLayer) GetPath() string {
@@ -486,6 +547,99 @@ func (x *ErofsLayer) GetDigest() string {
 	return ""
 }
 
+// ErofsLayers is the complete ordered list of EROFS image files, bottom-most
+// first. The plugin may return one file per OCI layer or fewer merged files.
+type ErofsLayers struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Layers        []*ErofsLayer          `protobuf:"bytes,1,rep,name=layers,proto3" json:"layers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ErofsLayers) Reset() {
+	*x = ErofsLayers{}
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ErofsLayers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ErofsLayers) ProtoMessage() {}
+
+func (x *ErofsLayers) ProtoReflect() protoreflect.Message {
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ErofsLayers.ProtoReflect.Descriptor instead.
+func (*ErofsLayers) Descriptor() ([]byte, []int) {
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ErofsLayers) GetLayers() []*ErofsLayer {
+	if x != nil {
+		return x.Layers
+	}
+	return nil
+}
+
+// Rootfs is the image's merged read-only root filesystem on the host. It stays
+// mounted while the image is leased.
+type Rootfs struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// dir is the host path of the root filesystem directory.
+	Dir           string `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Rootfs) Reset() {
+	*x = Rootfs{}
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Rootfs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Rootfs) ProtoMessage() {}
+
+func (x *Rootfs) ProtoReflect() protoreflect.Message {
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Rootfs.ProtoReflect.Descriptor instead.
+func (*Rootfs) Descriptor() ([]byte, []int) {
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Rootfs) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
 type PrepareImageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// image_digest is the resolved OCI manifest digest ("sha256:<hex>").
@@ -493,24 +647,27 @@ type PrepareImageResponse struct {
 	// config_json is the JSON-encoded OCI v1.Config (entrypoint, cmd, env, user,
 	// working_dir) for the resolved image.
 	ConfigJson []byte `protobuf:"bytes,2,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
-	// layer_dirs contains the complete ordered list of read-only host layer
-	// directories (bottom-most base layer first, matching OCI manifest order).
-	// Set for LAYER_FORM_DIRS.
-	LayerDirs []string `protobuf:"bytes,3,rep,name=layer_dirs,json=layerDirs,proto3" json:"layer_dirs,omitempty"`
 	// provider_name identifies the image provider, for example "riptide" or
 	// "nydus".
-	ProviderName string `protobuf:"bytes,4,opt,name=provider_name,json=providerName,proto3" json:"provider_name,omitempty"`
-	// erofs_layers contains the complete ordered list of EROFS image files,
-	// bottom-most first. The plugin may return one file per OCI layer or
-	// fewer merged files. Set for LAYER_FORM_EROFS.
-	ErofsLayers   []*ErofsLayer `protobuf:"bytes,5,rep,name=erofs_layers,json=erofsLayers,proto3" json:"erofs_layers,omitempty"`
+	ProviderName string `protobuf:"bytes,3,opt,name=provider_name,json=providerName,proto3" json:"provider_name,omitempty"`
+	// layers holds the image in the requested form. A caller rejects a response
+	// whose layers do not match the form it asked for.
+	//
+	// Types that are valid to be assigned to Layers:
+	//
+	//	*PrepareImageResponse_LayerDirs
+	//	*PrepareImageResponse_ErofsLayers
+	//	*PrepareImageResponse_Rootfs
+	Layers isPrepareImageResponse_Layers `protobuf_oneof:"layers"`
+	// extensions is for customized forks only. See the service comment.
+	Extensions    []*anypb.Any `protobuf:"bytes,7,rep,name=extensions,proto3" json:"extensions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PrepareImageResponse) Reset() {
 	*x = PrepareImageResponse{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[5]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +679,7 @@ func (x *PrepareImageResponse) String() string {
 func (*PrepareImageResponse) ProtoMessage() {}
 
 func (x *PrepareImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[5]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +692,7 @@ func (x *PrepareImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareImageResponse.ProtoReflect.Descriptor instead.
 func (*PrepareImageResponse) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{5}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PrepareImageResponse) GetImageDigest() string {
@@ -552,13 +709,6 @@ func (x *PrepareImageResponse) GetConfigJson() []byte {
 	return nil
 }
 
-func (x *PrepareImageResponse) GetLayerDirs() []string {
-	if x != nil {
-		return x.LayerDirs
-	}
-	return nil
-}
-
 func (x *PrepareImageResponse) GetProviderName() string {
 	if x != nil {
 		return x.ProviderName
@@ -566,23 +716,84 @@ func (x *PrepareImageResponse) GetProviderName() string {
 	return ""
 }
 
-func (x *PrepareImageResponse) GetErofsLayers() []*ErofsLayer {
+func (x *PrepareImageResponse) GetLayers() isPrepareImageResponse_Layers {
 	if x != nil {
-		return x.ErofsLayers
+		return x.Layers
 	}
 	return nil
 }
 
+func (x *PrepareImageResponse) GetLayerDirs() *LayerDirs {
+	if x != nil {
+		if x, ok := x.Layers.(*PrepareImageResponse_LayerDirs); ok {
+			return x.LayerDirs
+		}
+	}
+	return nil
+}
+
+func (x *PrepareImageResponse) GetErofsLayers() *ErofsLayers {
+	if x != nil {
+		if x, ok := x.Layers.(*PrepareImageResponse_ErofsLayers); ok {
+			return x.ErofsLayers
+		}
+	}
+	return nil
+}
+
+func (x *PrepareImageResponse) GetRootfs() *Rootfs {
+	if x != nil {
+		if x, ok := x.Layers.(*PrepareImageResponse_Rootfs); ok {
+			return x.Rootfs
+		}
+	}
+	return nil
+}
+
+func (x *PrepareImageResponse) GetExtensions() []*anypb.Any {
+	if x != nil {
+		return x.Extensions
+	}
+	return nil
+}
+
+type isPrepareImageResponse_Layers interface {
+	isPrepareImageResponse_Layers()
+}
+
+type PrepareImageResponse_LayerDirs struct {
+	// layer_dirs is set for LAYER_FORM_DIRS.
+	LayerDirs *LayerDirs `protobuf:"bytes,4,opt,name=layer_dirs,json=layerDirs,proto3,oneof"`
+}
+
+type PrepareImageResponse_ErofsLayers struct {
+	// erofs_layers is set for LAYER_FORM_EROFS.
+	ErofsLayers *ErofsLayers `protobuf:"bytes,5,opt,name=erofs_layers,json=erofsLayers,proto3,oneof"`
+}
+
+type PrepareImageResponse_Rootfs struct {
+	// rootfs is set for LAYER_FORM_ROOTFS.
+	Rootfs *Rootfs `protobuf:"bytes,6,opt,name=rootfs,proto3,oneof"`
+}
+
+func (*PrepareImageResponse_LayerDirs) isPrepareImageResponse_Layers() {}
+
+func (*PrepareImageResponse_ErofsLayers) isPrepareImageResponse_Layers() {}
+
+func (*PrepareImageResponse_Rootfs) isPrepareImageResponse_Layers() {}
+
 type ReleaseImageRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ImageRef      string                 `protobuf:"bytes,1,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ImageRef string                 `protobuf:"bytes,1,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
+	// extensions is for customized forks only. See the service comment.
+	Extensions    []*anypb.Any `protobuf:"bytes,2,rep,name=extensions,proto3" json:"extensions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReleaseImageRequest) Reset() {
 	*x = ReleaseImageRequest{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[6]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -594,7 +805,7 @@ func (x *ReleaseImageRequest) String() string {
 func (*ReleaseImageRequest) ProtoMessage() {}
 
 func (x *ReleaseImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[6]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -607,7 +818,7 @@ func (x *ReleaseImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseImageRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseImageRequest) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{6}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ReleaseImageRequest) GetImageRef() string {
@@ -615,6 +826,13 @@ func (x *ReleaseImageRequest) GetImageRef() string {
 		return x.ImageRef
 	}
 	return ""
+}
+
+func (x *ReleaseImageRequest) GetExtensions() []*anypb.Any {
+	if x != nil {
+		return x.Extensions
+	}
+	return nil
 }
 
 type ReleaseImageResponse struct {
@@ -625,7 +843,7 @@ type ReleaseImageResponse struct {
 
 func (x *ReleaseImageResponse) Reset() {
 	*x = ReleaseImageResponse{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[7]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +855,7 @@ func (x *ReleaseImageResponse) String() string {
 func (*ReleaseImageResponse) ProtoMessage() {}
 
 func (x *ReleaseImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[7]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +868,7 @@ func (x *ReleaseImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseImageResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseImageResponse) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{7}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{10}
 }
 
 // ActiveImageLayers is one image that surviving workloads still use.
@@ -660,14 +878,16 @@ type ActiveImageLayers struct {
 	ImageDigest string                 `protobuf:"bytes,2,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
 	LayerDirs   []string               `protobuf:"bytes,3,rep,name=layer_dirs,json=layerDirs,proto3" json:"layer_dirs,omitempty"`
 	// ref_count is the number of workloads that use the image.
-	RefCount      int32 `protobuf:"varint,4,opt,name=ref_count,json=refCount,proto3" json:"ref_count,omitempty"`
+	RefCount int32 `protobuf:"varint,4,opt,name=ref_count,json=refCount,proto3" json:"ref_count,omitempty"`
+	// extensions is for customized forks only. See the service comment.
+	Extensions    []*anypb.Any `protobuf:"bytes,5,rep,name=extensions,proto3" json:"extensions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ActiveImageLayers) Reset() {
 	*x = ActiveImageLayers{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[8]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -679,7 +899,7 @@ func (x *ActiveImageLayers) String() string {
 func (*ActiveImageLayers) ProtoMessage() {}
 
 func (x *ActiveImageLayers) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[8]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -692,7 +912,7 @@ func (x *ActiveImageLayers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActiveImageLayers.ProtoReflect.Descriptor instead.
 func (*ActiveImageLayers) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{8}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ActiveImageLayers) GetImageRef() string {
@@ -723,6 +943,13 @@ func (x *ActiveImageLayers) GetRefCount() int32 {
 	return 0
 }
 
+func (x *ActiveImageLayers) GetExtensions() []*anypb.Any {
+	if x != nil {
+		return x.Extensions
+	}
+	return nil
+}
+
 type ReconcileImagesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ActiveImages  []*ActiveImageLayers   `protobuf:"bytes,1,rep,name=active_images,json=activeImages,proto3" json:"active_images,omitempty"`
@@ -732,7 +959,7 @@ type ReconcileImagesRequest struct {
 
 func (x *ReconcileImagesRequest) Reset() {
 	*x = ReconcileImagesRequest{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[9]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +971,7 @@ func (x *ReconcileImagesRequest) String() string {
 func (*ReconcileImagesRequest) ProtoMessage() {}
 
 func (x *ReconcileImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[9]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +984,7 @@ func (x *ReconcileImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileImagesRequest.ProtoReflect.Descriptor instead.
 func (*ReconcileImagesRequest) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{9}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ReconcileImagesRequest) GetActiveImages() []*ActiveImageLayers {
@@ -775,7 +1002,7 @@ type ReconcileImagesResponse struct {
 
 func (x *ReconcileImagesResponse) Reset() {
 	*x = ReconcileImagesResponse{}
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[10]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -787,7 +1014,7 @@ func (x *ReconcileImagesResponse) String() string {
 func (*ReconcileImagesResponse) ProtoMessage() {}
 
 func (x *ReconcileImagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[10]
+	mi := &file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -800,14 +1027,14 @@ func (x *ReconcileImagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileImagesResponse.ProtoReflect.Descriptor instead.
 func (*ReconcileImagesResponse) Descriptor() ([]byte, []int) {
-	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{10}
+	return file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP(), []int{13}
 }
 
 var File_api_imageprovider_v1alpha1_image_provider_proto protoreflect.FileDescriptor
 
 const file_api_imageprovider_v1alpha1_image_provider_proto_rawDesc = "" +
 	"\n" +
-	"/api/imageprovider/v1alpha1/image_provider.proto\x12\x16imageprovider.v1alpha1\"\xe3\x01\n" +
+	"/api/imageprovider/v1alpha1/image_provider.proto\x12\x16imageprovider.v1alpha1\x1a\x19google/protobuf/any.proto\"\xe3\x01\n" +
 	"\fRegistryAuth\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1f\n" +
 	"\bpassword\x18\x02 \x01(\tB\x03\x80\x01\x01R\bpassword\x12\x17\n" +
@@ -823,40 +1050,61 @@ const file_api_imageprovider_v1alpha1_image_provider_proto_rawDesc = "" +
 	"\vcan_provide\x18\x01 \x01(\bR\n" +
 	"canProvide\x12#\n" +
 	"\rprovider_name\x18\x02 \x01(\tR\fproviderName\x129\n" +
-	"\x05state\x18\x03 \x01(\x0e2#.imageprovider.v1alpha1.PluginStateR\x05state\"\xd9\x01\n" +
+	"\x05state\x18\x03 \x01(\x0e2#.imageprovider.v1alpha1.PluginStateR\x05state\"\x8f\x02\n" +
 	"\x13PrepareImageRequest\x12\x1b\n" +
 	"\timage_ref\x18\x01 \x01(\tR\bimageRef\x128\n" +
 	"\x04auth\x18\x02 \x01(\v2$.imageprovider.v1alpha1.RegistryAuthR\x04auth\x125\n" +
 	"\x04form\x18\x03 \x01(\x0e2!.imageprovider.v1alpha1.LayerFormR\x04form\x124\n" +
-	"\x16required_erofs_digests\x18\x04 \x03(\tR\x14requiredErofsDigests\"8\n" +
+	"\x16required_erofs_digests\x18\x04 \x03(\tR\x14requiredErofsDigests\x124\n" +
+	"\n" +
+	"extensions\x18\x05 \x03(\v2\x14.google.protobuf.AnyR\n" +
+	"extensions\"\x1f\n" +
+	"\tLayerDirs\x12\x12\n" +
+	"\x04dirs\x18\x01 \x03(\tR\x04dirs\"8\n" +
 	"\n" +
 	"ErofsLayer\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\tR\x06digest\"\xe5\x01\n" +
+	"\x06digest\x18\x02 \x01(\tR\x06digest\"I\n" +
+	"\vErofsLayers\x12:\n" +
+	"\x06layers\x18\x01 \x03(\v2\".imageprovider.v1alpha1.ErofsLayerR\x06layers\"\x1a\n" +
+	"\x06Rootfs\x12\x10\n" +
+	"\x03dir\x18\x01 \x01(\tR\x03dir\"\x87\x03\n" +
 	"\x14PrepareImageResponse\x12!\n" +
 	"\fimage_digest\x18\x01 \x01(\tR\vimageDigest\x12\x1f\n" +
 	"\vconfig_json\x18\x02 \x01(\fR\n" +
-	"configJson\x12\x1d\n" +
+	"configJson\x12#\n" +
+	"\rprovider_name\x18\x03 \x01(\tR\fproviderName\x12B\n" +
 	"\n" +
-	"layer_dirs\x18\x03 \x03(\tR\tlayerDirs\x12#\n" +
-	"\rprovider_name\x18\x04 \x01(\tR\fproviderName\x12E\n" +
-	"\ferofs_layers\x18\x05 \x03(\v2\".imageprovider.v1alpha1.ErofsLayerR\verofsLayers\"2\n" +
+	"layer_dirs\x18\x04 \x01(\v2!.imageprovider.v1alpha1.LayerDirsH\x00R\tlayerDirs\x12H\n" +
+	"\ferofs_layers\x18\x05 \x01(\v2#.imageprovider.v1alpha1.ErofsLayersH\x00R\verofsLayers\x128\n" +
+	"\x06rootfs\x18\x06 \x01(\v2\x1e.imageprovider.v1alpha1.RootfsH\x00R\x06rootfs\x124\n" +
+	"\n" +
+	"extensions\x18\a \x03(\v2\x14.google.protobuf.AnyR\n" +
+	"extensionsB\b\n" +
+	"\x06layers\"h\n" +
 	"\x13ReleaseImageRequest\x12\x1b\n" +
-	"\timage_ref\x18\x01 \x01(\tR\bimageRef\"\x16\n" +
-	"\x14ReleaseImageResponse\"\x8f\x01\n" +
+	"\timage_ref\x18\x01 \x01(\tR\bimageRef\x124\n" +
+	"\n" +
+	"extensions\x18\x02 \x03(\v2\x14.google.protobuf.AnyR\n" +
+	"extensions\"\x16\n" +
+	"\x14ReleaseImageResponse\"\xc5\x01\n" +
 	"\x11ActiveImageLayers\x12\x1b\n" +
 	"\timage_ref\x18\x01 \x01(\tR\bimageRef\x12!\n" +
 	"\fimage_digest\x18\x02 \x01(\tR\vimageDigest\x12\x1d\n" +
 	"\n" +
 	"layer_dirs\x18\x03 \x03(\tR\tlayerDirs\x12\x1b\n" +
-	"\tref_count\x18\x04 \x01(\x05R\brefCount\"h\n" +
+	"\tref_count\x18\x04 \x01(\x05R\brefCount\x124\n" +
+	"\n" +
+	"extensions\x18\x05 \x03(\v2\x14.google.protobuf.AnyR\n" +
+	"extensions\"h\n" +
 	"\x16ReconcileImagesRequest\x12N\n" +
 	"\ractive_images\x18\x01 \x03(\v2).imageprovider.v1alpha1.ActiveImageLayersR\factiveImages\"\x19\n" +
-	"\x17ReconcileImagesResponse*R\n" +
+	"\x17ReconcileImagesResponse*i\n" +
 	"\tLayerForm\x12\x1a\n" +
 	"\x16LAYER_FORM_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fLAYER_FORM_DIRS\x10\x01\x12\x14\n" +
-	"\x10LAYER_FORM_EROFS\x10\x02*`\n" +
+	"\x10LAYER_FORM_EROFS\x10\x02\x12\x15\n" +
+	"\x11LAYER_FORM_ROOTFS\x10\x03*`\n" +
 	"\vPluginState\x12\x1c\n" +
 	"\x18PLUGIN_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PLUGIN_STATE_SERVING\x10\x01\x12\x19\n" +
@@ -881,7 +1129,7 @@ func file_api_imageprovider_v1alpha1_image_provider_proto_rawDescGZIP() []byte {
 }
 
 var file_api_imageprovider_v1alpha1_image_provider_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_api_imageprovider_v1alpha1_image_provider_proto_goTypes = []any{
 	(LayerForm)(0),                  // 0: imageprovider.v1alpha1.LayerForm
 	(PluginState)(0),                // 1: imageprovider.v1alpha1.PluginState
@@ -889,13 +1137,17 @@ var file_api_imageprovider_v1alpha1_image_provider_proto_goTypes = []any{
 	(*CanProvideRequest)(nil),       // 3: imageprovider.v1alpha1.CanProvideRequest
 	(*CanProvideResponse)(nil),      // 4: imageprovider.v1alpha1.CanProvideResponse
 	(*PrepareImageRequest)(nil),     // 5: imageprovider.v1alpha1.PrepareImageRequest
-	(*ErofsLayer)(nil),              // 6: imageprovider.v1alpha1.ErofsLayer
-	(*PrepareImageResponse)(nil),    // 7: imageprovider.v1alpha1.PrepareImageResponse
-	(*ReleaseImageRequest)(nil),     // 8: imageprovider.v1alpha1.ReleaseImageRequest
-	(*ReleaseImageResponse)(nil),    // 9: imageprovider.v1alpha1.ReleaseImageResponse
-	(*ActiveImageLayers)(nil),       // 10: imageprovider.v1alpha1.ActiveImageLayers
-	(*ReconcileImagesRequest)(nil),  // 11: imageprovider.v1alpha1.ReconcileImagesRequest
-	(*ReconcileImagesResponse)(nil), // 12: imageprovider.v1alpha1.ReconcileImagesResponse
+	(*LayerDirs)(nil),               // 6: imageprovider.v1alpha1.LayerDirs
+	(*ErofsLayer)(nil),              // 7: imageprovider.v1alpha1.ErofsLayer
+	(*ErofsLayers)(nil),             // 8: imageprovider.v1alpha1.ErofsLayers
+	(*Rootfs)(nil),                  // 9: imageprovider.v1alpha1.Rootfs
+	(*PrepareImageResponse)(nil),    // 10: imageprovider.v1alpha1.PrepareImageResponse
+	(*ReleaseImageRequest)(nil),     // 11: imageprovider.v1alpha1.ReleaseImageRequest
+	(*ReleaseImageResponse)(nil),    // 12: imageprovider.v1alpha1.ReleaseImageResponse
+	(*ActiveImageLayers)(nil),       // 13: imageprovider.v1alpha1.ActiveImageLayers
+	(*ReconcileImagesRequest)(nil),  // 14: imageprovider.v1alpha1.ReconcileImagesRequest
+	(*ReconcileImagesResponse)(nil), // 15: imageprovider.v1alpha1.ReconcileImagesResponse
+	(*anypb.Any)(nil),               // 16: google.protobuf.Any
 }
 var file_api_imageprovider_v1alpha1_image_provider_proto_depIdxs = []int32{
 	2,  // 0: imageprovider.v1alpha1.CanProvideRequest.auth:type_name -> imageprovider.v1alpha1.RegistryAuth
@@ -903,21 +1155,28 @@ var file_api_imageprovider_v1alpha1_image_provider_proto_depIdxs = []int32{
 	1,  // 2: imageprovider.v1alpha1.CanProvideResponse.state:type_name -> imageprovider.v1alpha1.PluginState
 	2,  // 3: imageprovider.v1alpha1.PrepareImageRequest.auth:type_name -> imageprovider.v1alpha1.RegistryAuth
 	0,  // 4: imageprovider.v1alpha1.PrepareImageRequest.form:type_name -> imageprovider.v1alpha1.LayerForm
-	6,  // 5: imageprovider.v1alpha1.PrepareImageResponse.erofs_layers:type_name -> imageprovider.v1alpha1.ErofsLayer
-	10, // 6: imageprovider.v1alpha1.ReconcileImagesRequest.active_images:type_name -> imageprovider.v1alpha1.ActiveImageLayers
-	3,  // 7: imageprovider.v1alpha1.ImageProviderPlugin.CanProvide:input_type -> imageprovider.v1alpha1.CanProvideRequest
-	5,  // 8: imageprovider.v1alpha1.ImageProviderPlugin.PrepareImage:input_type -> imageprovider.v1alpha1.PrepareImageRequest
-	8,  // 9: imageprovider.v1alpha1.ImageProviderPlugin.ReleaseImage:input_type -> imageprovider.v1alpha1.ReleaseImageRequest
-	11, // 10: imageprovider.v1alpha1.ImageProviderPlugin.ReconcileImages:input_type -> imageprovider.v1alpha1.ReconcileImagesRequest
-	4,  // 11: imageprovider.v1alpha1.ImageProviderPlugin.CanProvide:output_type -> imageprovider.v1alpha1.CanProvideResponse
-	7,  // 12: imageprovider.v1alpha1.ImageProviderPlugin.PrepareImage:output_type -> imageprovider.v1alpha1.PrepareImageResponse
-	9,  // 13: imageprovider.v1alpha1.ImageProviderPlugin.ReleaseImage:output_type -> imageprovider.v1alpha1.ReleaseImageResponse
-	12, // 14: imageprovider.v1alpha1.ImageProviderPlugin.ReconcileImages:output_type -> imageprovider.v1alpha1.ReconcileImagesResponse
-	11, // [11:15] is the sub-list for method output_type
-	7,  // [7:11] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	16, // 5: imageprovider.v1alpha1.PrepareImageRequest.extensions:type_name -> google.protobuf.Any
+	7,  // 6: imageprovider.v1alpha1.ErofsLayers.layers:type_name -> imageprovider.v1alpha1.ErofsLayer
+	6,  // 7: imageprovider.v1alpha1.PrepareImageResponse.layer_dirs:type_name -> imageprovider.v1alpha1.LayerDirs
+	8,  // 8: imageprovider.v1alpha1.PrepareImageResponse.erofs_layers:type_name -> imageprovider.v1alpha1.ErofsLayers
+	9,  // 9: imageprovider.v1alpha1.PrepareImageResponse.rootfs:type_name -> imageprovider.v1alpha1.Rootfs
+	16, // 10: imageprovider.v1alpha1.PrepareImageResponse.extensions:type_name -> google.protobuf.Any
+	16, // 11: imageprovider.v1alpha1.ReleaseImageRequest.extensions:type_name -> google.protobuf.Any
+	16, // 12: imageprovider.v1alpha1.ActiveImageLayers.extensions:type_name -> google.protobuf.Any
+	13, // 13: imageprovider.v1alpha1.ReconcileImagesRequest.active_images:type_name -> imageprovider.v1alpha1.ActiveImageLayers
+	3,  // 14: imageprovider.v1alpha1.ImageProviderPlugin.CanProvide:input_type -> imageprovider.v1alpha1.CanProvideRequest
+	5,  // 15: imageprovider.v1alpha1.ImageProviderPlugin.PrepareImage:input_type -> imageprovider.v1alpha1.PrepareImageRequest
+	11, // 16: imageprovider.v1alpha1.ImageProviderPlugin.ReleaseImage:input_type -> imageprovider.v1alpha1.ReleaseImageRequest
+	14, // 17: imageprovider.v1alpha1.ImageProviderPlugin.ReconcileImages:input_type -> imageprovider.v1alpha1.ReconcileImagesRequest
+	4,  // 18: imageprovider.v1alpha1.ImageProviderPlugin.CanProvide:output_type -> imageprovider.v1alpha1.CanProvideResponse
+	10, // 19: imageprovider.v1alpha1.ImageProviderPlugin.PrepareImage:output_type -> imageprovider.v1alpha1.PrepareImageResponse
+	12, // 20: imageprovider.v1alpha1.ImageProviderPlugin.ReleaseImage:output_type -> imageprovider.v1alpha1.ReleaseImageResponse
+	15, // 21: imageprovider.v1alpha1.ImageProviderPlugin.ReconcileImages:output_type -> imageprovider.v1alpha1.ReconcileImagesResponse
+	18, // [18:22] is the sub-list for method output_type
+	14, // [14:18] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_api_imageprovider_v1alpha1_image_provider_proto_init() }
@@ -925,13 +1184,18 @@ func file_api_imageprovider_v1alpha1_image_provider_proto_init() {
 	if File_api_imageprovider_v1alpha1_image_provider_proto != nil {
 		return
 	}
+	file_api_imageprovider_v1alpha1_image_provider_proto_msgTypes[8].OneofWrappers = []any{
+		(*PrepareImageResponse_LayerDirs)(nil),
+		(*PrepareImageResponse_ErofsLayers)(nil),
+		(*PrepareImageResponse_Rootfs)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_imageprovider_v1alpha1_image_provider_proto_rawDesc), len(file_api_imageprovider_v1alpha1_image_provider_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   11,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

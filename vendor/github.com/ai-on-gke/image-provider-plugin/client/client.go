@@ -283,10 +283,14 @@ func (c *GRPCClient) PrepareImage(ctx context.Context, req *PrepareRequest) (*Pr
 			return nil, fmt.Errorf("decoding image config for %s: %w", req.ImageRef, err)
 		}
 	}
+	dirs := res.GetLayerDirs()
+	if dirs == nil {
+		return nil, fmt.Errorf("image provider returned %T for %s, want layer dirs", res.GetLayers(), req.ImageRef)
+	}
 	return &PrepareResult{
 		ImageDigest:  res.GetImageDigest(),
 		Config:       cfg,
-		LayerDirs:    res.GetLayerDirs(),
+		LayerDirs:    dirs.GetDirs(),
 		ProviderName: c.Name(),
 	}, nil
 }
