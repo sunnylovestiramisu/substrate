@@ -26,7 +26,7 @@ import (
 // checkpoints may write at once. memoryReservedBytes covers both.
 const (
 	checkpointWriteHeadroom = 16 << 20
-	checkpointWriteSlots    = 2
+	checkpointWriteSlots    = 16 // PoC: 2 upstream; one worker per node needs more parallel suspends
 )
 
 // memoryReservedBytes is what the worker keeps from actors: its own process,
