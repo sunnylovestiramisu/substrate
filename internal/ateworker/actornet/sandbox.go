@@ -54,6 +54,11 @@ type SandboxNetwork struct {
 	// once runsc can be given one interface rather than claiming every
 	// interface in the namespace it runs in.
 	GatewayNetNS netns.Handle
+
+	// pool, when set, takes the pair back on cleanup instead of deleting it.
+	pool *netnsPool
+	// egressPort is the port the pair's rules redirect to, for the pool.
+	egressPort uint16
 }
 
 func (n *SandboxNetwork) holdsNetNS() bool { return n.RuntimeNetNS > 0 }
@@ -85,6 +90,11 @@ func SetupSandboxNetwork(ctx context.Context, cfg SandboxNetworkConfig) (_ *Sand
 	actorUID := cfg.ActorUID
 	if actorUID == "" {
 		return nil, fmt.Errorf("actornet: actor UID is required")
+	}
+	if cfg.Veth {
+		if pool := defaultNetNSPool(); pool != nil {
+			return pool.setup(ctx, cfg)
+		}
 	}
 
 	actorNSName := nodepath.ActorNetNSName(actorUID)
@@ -195,7 +205,15 @@ func setupVethPair(ctx context.Context, cfg SandboxNetworkConfig, actorNS netns.
 			_ = netns.RemoveNamed(gatewayNSName)
 		}
 	}()
+	if err := connectVethPair(ctx, actorNS, outer); err != nil {
+		return 0, err
+	}
+	return outer, nil
+}
 
+// connectVethPair prepares the empty gateway namespace outer and joins it to
+// actorNS with the veth pair, addresses and default route.
+func connectVethPair(ctx context.Context, actorNS, outer netns.Handle) error {
 	// Keep the kernel-owned peer outside gVisor's namespace.
 	if err := netns.Do(ctx, outer, func(ctx context.Context) error {
 		if err := prepareNamespace(ctx); err != nil {
@@ -213,6 +231,19 @@ func setupVethPair(ctx context.Context, cfg SandboxNetworkConfig, actorNS netns.
 		if err := netlink.LinkAdd(veth); err != nil {
 			return fmt.Errorf("while creating the veth pair: %w", err)
 		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return addressVethPair(ctx, actorNS, outer)
+}
+
+// addressVethPair assigns the pair's addresses and the actor's default route
+// and brings both ends up. Idempotent, so a reused pair can be put back the way
+// connectVethPair left it: runsc moves eth0's addresses into its own stack and
+// removes them, and the route with them.
+func addressVethPair(ctx context.Context, actorNS, outer netns.Handle) error {
+	if err := netns.Do(ctx, outer, func(context.Context) error {
 		atSide, err := netlink.LinkByName(gatewayVethName)
 		if err != nil {
 			return err
@@ -225,11 +256,11 @@ func setupVethPair(ctx context.Context, cfg SandboxNetworkConfig, actorNS netns.
 		}
 		return nil
 	}); err != nil {
-		return 0, err
+		return err
 	}
 
 	// gVisor imports these addresses and routes into its network stack.
-	if err := netns.Do(ctx, actorNS, func(context.Context) error {
+	return netns.Do(ctx, actorNS, func(context.Context) error {
 		eth0, err := netlink.LinkByName(ActorVethName)
 		if err != nil {
 			return err
@@ -244,10 +275,7 @@ func setupVethPair(ctx context.Context, cfg SandboxNetworkConfig, actorNS netns.
 			LinkIndex: eth0.Attrs().Index,
 			Gw:        ActorVethGwIP,
 		})
-	}); err != nil {
-		return 0, err
-	}
-	return outer, nil
+	})
 }
 
 func linkUp(name string) error {
@@ -262,6 +290,13 @@ func linkUp(name string) error {
 // then redirects other TCP egress to atunnel. The actor's own /30 is excluded
 // from both rules so ingress replies and DNS reach their local sockets.
 func installEgressRules(ns netns.Handle, egressPort uint16) error {
+	return writeEgressRules(ns, egressPort, false)
+}
+
+// writeEgressRules installs the rules installEgressRules describes. With
+// replace, it first deletes the tables they live in, in the same transaction,
+// so whatever the namespace held is replaced as one.
+func writeEgressRules(ns netns.Handle, egressPort uint16, replace bool) error {
 	const (
 		icmpNetUnreachable                          = 0
 		icmpDestinationAdministrativelyProhibited   = 13
@@ -276,6 +311,18 @@ func installEgressRules(ns netns.Handle, egressPort uint16) error {
 		return fmt.Errorf("while opening nftables in the actor namespace: %w", err)
 	}
 	defer func() { _ = c.CloseLasting() }()
+
+	if replace {
+		for _, t := range []*nftables.Table{
+			{Family: nftables.TableFamilyIPv4, Name: "worker-actor"},
+			{Family: nftables.TableFamilyIPv6, Name: "worker-actor-v6"},
+		} {
+			// Adding first makes the delete valid whether or not the table
+			// is there.
+			c.AddTable(t)
+			c.DelTable(t)
+		}
+	}
 
 	var ipv4Table *nftables.Table
 	for _, family := range []struct {
@@ -397,6 +444,9 @@ func SandboxGatewayNetNSName(actorUID string) string {
 func CleanupSandboxNetwork(network *SandboxNetwork) error {
 	if network == nil {
 		return nil
+	}
+	if network.pool != nil {
+		return network.pool.release(context.Background(), network)
 	}
 	var errs error
 	// Compare before Close sets the handle to -1; microVMs share one descriptor.

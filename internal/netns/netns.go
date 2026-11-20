@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	vishnetns "github.com/vishvananda/netns"
@@ -108,6 +109,102 @@ func RemoveNamed(name string) error {
 		return err
 	}
 	return nil
+}
+
+// New creates an unnamed netns and returns its handle, restoring the caller's
+// current netns before returning. The namespace lives for as long as the
+// handle, or a name given to it with Name, does.
+func New() (Handle, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	curNetNS, err := vishnetns.Get()
+	if err != nil {
+		return -1, fmt.Errorf("while getting current netns: %w", err)
+	}
+	// Registered before the restoring defer below since deferred calls are LIFO.
+	defer curNetNS.Close()
+	defer func() {
+		if err := vishnetns.Set(curNetNS); err != nil {
+			// Better to blow up the program than continue execution with
+			// one OS thread randomly in a different netns.
+			panic(fmt.Sprintf("Failed to restore original netns: %v", err))
+		}
+	}()
+
+	ns, err := vishnetns.New()
+	if err != nil {
+		return -1, fmt.Errorf("while creating network namespace: %w", err)
+	}
+	return ns, nil
+}
+
+// Name gives an existing namespace a name under /run/netns by bind-mounting
+// its handle there, the way CreateNamed names a new one. It takes no RTNL:
+// naming is a mount, not a network operation. As in CreateNamed, a leftover
+// name is removed first.
+func Name(ns Handle, name string) (retErr error) {
+	if err := RemoveNamed(name); err != nil {
+		return fmt.Errorf("while removing the leftover netns %s: %w", name, err)
+	}
+	if err := os.MkdirAll("/run/netns", 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join("/run/netns", name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL, 0o444)
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	defer func() {
+		if retErr != nil {
+			_ = os.Remove(path)
+		}
+	}()
+	// /proc/self/fd/N resolves to the namespace itself, like the
+	// /proc/<pid>/task/<tid>/ns/net CreateNamed mounts.
+	if err := unix.Mount(fmt.Sprintf("/proc/self/fd/%d", int(ns)), path, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("while naming netns %s: %w", name, err)
+	}
+	return nil
+}
+
+// UsedByOtherProcesses reports whether any process but this one, among those
+// visible in /proc, runs in one of namespaces. A process it may not inspect
+// counts as an error rather than as not using them.
+func UsedByOtherProcesses(namespaces ...Handle) (bool, error) {
+	type inode struct{ dev, ino uint64 }
+	want := make(map[inode]bool, len(namespaces))
+	for _, ns := range namespaces {
+		var st unix.Stat_t
+		if err := unix.Fstat(int(ns), &st); err != nil {
+			return false, fmt.Errorf("while reading the netns inode: %w", err)
+		}
+		want[inode{st.Dev, st.Ino}] = true
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return false, err
+	}
+	self := os.Getpid()
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		var got unix.Stat_t
+		if err := unix.Stat(fmt.Sprintf("/proc/%d/ns/net", pid), &got); err != nil {
+			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ESRCH) {
+				// Exited while we looked.
+				continue
+			}
+			return false, fmt.Errorf("while reading the netns of pid %d: %w", pid, err)
+		}
+		if want[inode{got.Dev, got.Ino}] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Do runs do() with the OS thread switched into targetNS, then restores it.
