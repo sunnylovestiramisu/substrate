@@ -352,6 +352,9 @@ const (
 	rpcRunWorkload        = "RunWorkload"
 	rpcRestoreWorkload    = "RestoreWorkload"
 	rpcCheckpointWorkload = "CheckpointWorkload"
+	// rpcCheckpointTeardown is the part of a CheckpointWorkload that runs after
+	// it returns.
+	rpcCheckpointTeardown = "CheckpointWorkload teardown"
 )
 
 // workloadSession captures the in-memory metadata for the workload currently running
@@ -809,7 +812,14 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if !s.locks.Lock(ctx, req.GetActorUid()) {
 		return nil, fmt.Errorf("gave up waiting for the actor's lock: %w", ctx.Err())
 	}
-	defer s.locks.Unlock(req.GetActorUid())
+	// Handed to the deferred teardown on success, which releases it once the
+	// actor is unhosted, so the actor's next RPC here waits for that.
+	unlock := true
+	defer func() {
+		if unlock {
+			s.locks.Unlock(req.GetActorUid())
+		}
+	}()
 
 	if s.lookupActor(req.GetActorUid()) == nil {
 		if resp := ateworker.ReuseCheckpoint(req.GetActorDirs().GetCheckpointDir(), s.bootID, req.GetFidelity()); resp != nil {
@@ -874,23 +884,48 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	containers := req.GetSpec().GetContainers()
 	durablePaths := durableFSCheckpointPaths(containers)
 
-	// Cleanup the containers after checkpointing. This also unhosts the actor,
-	// before the snapshot listing below can fail.
+	// Cleanup the containers after checkpointing.
 	// This is best-effort cleanup for actor containers that may have been left behind after checkpointing.
+	//
+	// Only what touches the actor's directories runs here: atelet resets them
+	// as soon as we return, and another worker on the node may restore the
+	// actor from them. Unhosting the actor (its network, its slot and the
+	// final stats record) only touches this worker, so on success it runs
+	// after we return, holding the actor's lock; see finishCheckpointTeardown.
+	stopped := false
 	terminate := func() error {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		err := s.terminateWorkload(cleanupCtx, attribution.Ref, attribution.UID, req.GetRunscPath(), req.GetActorDirs(), containers)
+		err := s.stopWorkload(cleanupCtx, attribution.Ref, attribution.UID, req.GetRunscPath(), req.GetActorDirs(), containers)
 		if err != nil {
 			slog.WarnContext(cleanupCtx, "failed to terminate workload after checkpoint",
 				slog.String("actor", attribution.Ref.String()),
 				slog.String("actorUID", attribution.UID),
 				slog.Any("err", err))
 		}
+		stopped = true
 		timing.teardown = lap(&tLast)
-		s.recordFinalIfEnded(cleanupCtx, hosted)
 		return err
 	}
+	// unhost finishes the teardown terminate began.
+	unhost := func(ctx context.Context) {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if err := s.unhostActor(cleanupCtx, attribution.UID); err != nil {
+			slog.WarnContext(cleanupCtx, "failed to unhost workload after checkpoint",
+				slog.String("actor", attribution.Ref.String()),
+				slog.String("actorUID", attribution.UID),
+				slog.Any("err", err))
+		}
+		s.recordFinalIfEnded(cleanupCtx, hosted)
+	}
+	// On every path but success, the teardown terminate began ends before we
+	// return, as it always has.
+	defer func() {
+		if stopped && err != nil {
+			unhost(ctx)
+		}
+	}()
 
 	fsPaths := slices.Concat(rootfsFSCheckpointPaths(containers), durablePaths)
 	var checkpointFn func(context.Context) error
@@ -1008,7 +1043,29 @@ func (s *AteWorkerService) CheckpointWorkload(ctx context.Context, req *ateworke
 	if err := ateworker.RecordCheckpoint(checkpointPath, s.bootID, fidelity, resp); err != nil {
 		slog.WarnContext(ctx, "Failed to record checkpoint completion marker", slog.String("actorUID", req.GetActorUid()), slog.Any("err", err))
 	}
+	if stopped {
+		unlock = false
+		s.finishCheckpointTeardown(ctx, attribution, unhost)
+	}
 	return resp, nil
+}
+
+// finishCheckpointTeardown unhosts a checkpointed actor in the background,
+// then releases the actor's lock, which the caller hands over. The actor keeps
+// its slot until then, and graceful shutdown waits for it as for an RPC.
+func (s *AteWorkerService) finishCheckpointTeardown(ctx context.Context, attribution resources.ActorAttribution, unhost func(context.Context)) {
+	done := s.inFlight.Add(attribution.UID, rpcCheckpointTeardown)
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		defer s.locks.Unlock(attribution.UID)
+		defer done()
+		start := time.Now()
+		unhost(ctx)
+		slog.InfoContext(ctx, "Checkpoint deferred teardown",
+			slog.String("actor", attribution.Ref.String()),
+			slog.String("actorUID", attribution.UID),
+			slog.Duration("duration", time.Since(start)))
+	}()
 }
 
 // listSnapshotFiles returns the (relative) names of regular files directly under
@@ -1356,6 +1413,17 @@ func (s *AteWorkerService) TerminateWorkload(ctx context.Context, req *ateworker
 }
 
 func (s *AteWorkerService) terminateWorkload(ctx context.Context, actorRef resources.ActorRef, actorUID, runscPath string, actorDirs *ateworkerpb.ActorDirs, containers []*ateworkerpb.Container) error {
+	err := s.stopWorkload(ctx, actorRef, actorUID, runscPath, actorDirs, containers)
+	if uerr := s.unhostActor(ctx, actorUID); uerr != nil {
+		err = errors.Join(err, fmt.Errorf("while cleaning up actor network: %w", uerr))
+	}
+	return err
+}
+
+// stopWorkload is the part of terminateWorkload that touches the actor's
+// directories: it deletes the containers, resets the runsc state and pid file
+// dirs, and detaches the bundle's overlays. The actor stays hosted.
+func (s *AteWorkerService) stopWorkload(ctx context.Context, actorRef resources.ActorRef, actorUID, runscPath string, actorDirs *ateworkerpb.ActorDirs, containers []*ateworkerpb.Container) error {
 	if hosted := s.lookupActor(actorUID); hosted != nil {
 		hosted.stopping.Store(true)
 	}
@@ -1398,10 +1466,6 @@ func (s *AteWorkerService) terminateWorkload(ctx context.Context, actorRef resou
 	// the container cleanup above.
 	if err := imagecache.UnmountAllUnder(actorDirs.GetOciBundleDir()); err != nil {
 		errs = append(errs, fmt.Errorf("while unmounting bundle rootfs overlays: %w", err))
-	}
-
-	if err := s.unhostActor(ctx, actorUID); err != nil {
-		errs = append(errs, fmt.Errorf("while cleaning up actor network: %w", err))
 	}
 
 	return errors.Join(errs...)

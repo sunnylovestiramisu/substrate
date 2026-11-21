@@ -205,3 +205,64 @@ func TestUnbookedMemory(t *testing.T) {
 		t.Errorf("unbookedMemory() = %d, want %d", got, want)
 	}
 }
+
+// TestCheckpointTeardownHoldsTheActorUntilUnhosted checks that the teardown a
+// checkpoint leaves running keeps the actor's lock, slot and an in-flight
+// entry until the actor is unhosted.
+func TestCheckpointTeardownHoldsTheActorUntilUnhosted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &AteWorkerService{
+			locks:     actorlock.New(),
+			inFlight:  actorlock.NewInFlight(),
+			actors:    map[string]*hostedActor{},
+			maxActors: 1,
+			readSandboxCgroup: func(string) (cgroupstats.Sample, error) {
+				return cgroupstats.Sample{}, fs.ErrNotExist
+			},
+		}
+		attribution := resources.ActorAttribution{UID: "actor-a"}
+		if _, _, err := s.admitActor(attribution, 0); err != nil {
+			t.Fatal(err)
+		}
+		if !s.locks.Lock(context.Background(), attribution.UID) {
+			t.Fatal("could not take the actor's lock")
+		}
+		proceed := make(chan struct{})
+		s.finishCheckpointTeardown(context.Background(), attribution, func(ctx context.Context) {
+			<-proceed
+			if err := s.unhostActor(ctx, attribution.UID); err != nil {
+				t.Error(err)
+			}
+		})
+
+		next := make(chan struct{})
+		go func() {
+			defer close(next)
+			if s.locks.Lock(context.Background(), attribution.UID) {
+				s.locks.Unlock(attribution.UID)
+			}
+		}()
+		synctest.Wait()
+		select {
+		case <-next:
+			t.Fatal("the actor's next RPC got its lock before the teardown finished")
+		default:
+		}
+		if _, ok := s.inFlight.Names()[attribution.UID]; !ok {
+			t.Error("graceful shutdown would not wait for the teardown")
+		}
+		if _, _, err := s.admitActor(resources.ActorAttribution{UID: "actor-b"}, 0); apierror.Code(err) != codes.ResourceExhausted {
+			t.Errorf("admitting another actor during the teardown: got %v, want ResourceExhausted", err)
+		}
+
+		close(proceed)
+		<-next
+		synctest.Wait()
+		if names := s.inFlight.Names(); len(names) != 0 {
+			t.Errorf("in flight after the teardown: %v", names)
+		}
+		if _, _, err := s.admitActor(resources.ActorAttribution{UID: "actor-b"}, 0); err != nil {
+			t.Errorf("the slot was not released after the teardown: %v", err)
+		}
+	})
+}
